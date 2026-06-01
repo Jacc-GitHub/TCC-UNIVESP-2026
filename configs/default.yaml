@@ -1,0 +1,292 @@
+# Amazon Deforestation Prediction - Configuration
+# All paths relative to project root
+
+# =============================================================================
+# Paths
+# =============================================================================
+paths:
+  project_root: "."
+  data:
+    raw: "data/raw"
+    processed: "data/processed"
+    external: "data/external"
+    prodes: "data/raw/prodes"
+    deter: "data/raw/deter"
+    economic: "data/raw/economic"
+    geo: "data/raw/geo"
+    ibge: "data/raw/ibge"
+    firms: "data/raw/firms"
+  outputs:
+    models: "outputs/models"
+    figures: "outputs/figures"
+    reports: "outputs/reports"
+  configs: "configs"
+
+# =============================================================================
+# Data Parameters
+# =============================================================================
+data:
+  period:
+    start: "2010-01-01"
+    end: "2023-12-31"
+  time_resolution: "monthly"  # monthly | quarterly | yearly
+  state_code_col: "state_code"
+  date_col: "date"
+  target_col: "deforestation_km2"
+
+  # Focus states (Arc of Deforestation)
+  focus_states:
+    - "PA"  # Para
+    - "MT"  # Mato Grosso
+    - "RO"  # Rondonia
+    - "AM"  # Amazonas (sul)
+
+  # All Legal Amazon states (UF level)
+  legal_amazon_states:
+    - "PA"  # Para
+    - "MT"  # Mato Grosso
+    - "RO"  # Rondonia
+    - "AM"  # Amazonas
+    - "AC"  # Acre
+    - "RR"  # Roraima
+    - "AP"  # Amapa
+    - "MA"  # Maranhao
+    - "TO"  # Tocantins
+
+  # State codes (IBGE 2-digit)
+  state_codes:
+    PA: "15"
+    MT: "51"
+    RO: "11"
+    AM: "13"
+    AC: "12"
+    RR: "14"
+    AP: "16"
+    MA: "21"
+    TO: "17"
+
+  # Missing value strategy per variable type
+  missing_strategy:
+    market: "forward_fill"        # Bloomberg, CEPEA
+    climate: "spatial_interpolate" # CHIRPS, MODIS
+    deforestation: "zero_fill"    # PRODES, DETER
+    socioeconomic: "linear_interp" # IBGE GDP, population
+
+# =============================================================================
+# Features
+# =============================================================================
+features:
+  # Lag periods (months)
+  lags: [1, 3, 6, 12]
+
+  # Rolling window statistics
+  rolling:
+    windows: [3, 6, 12]
+    stats: ["mean", "std", "trend"]
+
+  # Economic variables
+  economic_vars:
+    # Bloomberg commodity futures
+    - "soybean_1"
+    - "soybean_2"
+    - "soybean_3"
+    - "corn_1"
+    - "soybean_meal_1"
+    - "soybean_oil_1"
+    - "live_cattle_1"
+    - "feeder_cattle_1"
+    - "cotton_1"
+    - "sugar_1"
+    # Bloomberg open interest
+    - "soybean_1_open_int"
+    - "corn_1_open_int"
+    - "live_cattle_1_open_int"
+    # Bloomberg FX & rates
+    - "usd_brl"
+    - "di_overnight"
+    - "cot_index"
+    - "china_gdp_growth"
+    # BACEN (if available)
+    - "selic_rate"
+    - "rural_credit"
+    # Synthetic fallback names
+    - "soy_price"
+    - "corn_price"
+    - "cattle_price"
+    - "brazil_supply"
+    - "brazil_demand"
+
+  # Geo variables
+  geo_vars:
+    - "municipality_area_km2"
+    - "biome_pct"
+    - "dist_to_roads_km"
+    - "dist_to_rivers_km"
+    - "indigenous_land_pct"
+    - "protected_area_pct"
+    - "deforestation_history_5y"
+
+  # Fire variables
+  fire_vars:
+    - "fire_hotspot_count"
+    - "fire_radiative_power"
+
+  # Climate variables
+  climate_vars:
+    - "precipitation_mm"
+    - "temperature_c"
+    - "ndvi"
+
+  # Spatial features
+  spatial:
+    adjacency_method: "rook"  # rook | queen
+    spatial_lag: true
+    spatial_lag_target: true  # deforestation in neighbors
+
+  # Agricultural calendar
+  agricultural_calendar:
+    soy_planting: [9, 10, 11]
+    soy_harvest: [1, 2, 3]
+    corn_planting: [1, 2]
+    corn_harvest: [6, 7]
+
+# =============================================================================
+# Splits
+# =============================================================================
+splits:
+  train_end: "2019-12-31"
+  val_end: "2021-12-31"
+  # test: 2022-01-01 to 2023-12-31
+
+  # Cross-validation settings (for hyperparameter tuning)
+  cv:
+    n_splits: 3
+    method: "expanding"  # expanding | sliding
+    gap_months: 0        # gap between train and val in each fold
+
+# =============================================================================
+# Models
+# =============================================================================
+models:
+  # --- LightGBM ---
+  lightgbm:
+    n_estimators: 1000
+    learning_rate: 0.05
+    max_depth: 8
+    num_leaves: 63
+    min_child_samples: 20
+    subsample: 0.8
+    colsample_bytree: 0.8
+    reg_alpha: 0.1
+    reg_lambda: 1.0
+    early_stopping_rounds: 50
+    random_state: 42
+
+  # --- Temporal Transformer ---
+  temporal_transformer:
+    d_model: 128
+    n_heads: 4
+    n_encoder_layers: 3
+    n_decoder_layers: 2
+    d_ff: 256
+    dropout: 0.1
+    max_seq_length: 24       # input sequence length (months)
+    forecast_horizon: 12     # predict 12 months ahead
+    static_covariate_dim: 8  # geo features per municipality
+
+  # --- Swin Transformer ---
+  swin_transformer:
+    patch_size: 4
+    embed_dim: 96
+    depths: [2, 2, 6, 2]
+    num_heads: [3, 6, 12, 24]
+    window_size: 7
+    dropout: 0.1
+    forecast_horizon: 12
+    grid_size: [16, 16]      # municipality grid resolution
+
+# =============================================================================
+# Training
+# =============================================================================
+training:
+  # Common
+  batch_size: 64
+  num_workers: 4
+  seed: 42
+  device: "auto"  # auto | cpu | cuda | mps
+
+  # LightGBM
+  lgbm:
+    optuna_trials: 100
+    optuna_timeout: 3600  # seconds
+
+  # Deep learning
+  transformer:
+    epochs: 200
+    learning_rate: 0.001
+    weight_decay: 0.0001
+    scheduler: "cosine"  # cosine | step | plateau
+    patience: 20         # early stopping patience
+    gradient_clip: 1.0
+    checkpoint_every: 10
+
+# =============================================================================
+# Evaluation
+# =============================================================================
+evaluation:
+  # Regression metrics
+  regression_metrics:
+    - "rmse"
+    - "mae"
+    - "mape"
+    - "r2"
+
+  # Classification metrics (for risk maps)
+  classification:
+    threshold_percentile: 75  # top 25% = high risk
+    metrics:
+      - "precision"
+      - "recall"
+      - "f1"
+      - "auc_pr"
+      - "auc_roc"
+
+  # Robustness test horizons
+  horizons_months: [6, 12, 24]
+
+  # Statistical test
+  diebold_mariano:
+    significance_level: 0.05
+
+# =============================================================================
+# Visualization
+# =============================================================================
+visualization:
+  # Map settings
+  map:
+    crs: "EPSG:4674"  # SIRGAS 2000
+    colormap: "YlOrRd"
+    figsize: [12, 10]
+
+  # Plot settings
+  plot:
+    style: "seaborn-v0_8-whitegrid"
+    figsize: [10, 6]
+    dpi: 150
+    save_format: "png"
+
+  # SHAP
+  shap:
+    max_display: 20
+    plot_types: ["summary", "bar", "waterfall", "dependence"]
+
+# =============================================================================
+# MLflow
+# =============================================================================
+mlflow:
+  tracking_uri: "file:./outputs/mlruns"
+  experiment_name: "amazon_deforestation"
+  log_params: true
+  log_metrics: true
+  log_artifacts: true
+  log_model: true
